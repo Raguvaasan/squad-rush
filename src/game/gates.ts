@@ -1,4 +1,4 @@
-import { BALANCE } from './balance.js';
+import { WORLD } from './balance.js';
 import type { Gate } from './types.js';
 
 function rawResult(squad: number, gate: Gate): number {
@@ -13,7 +13,7 @@ function rawResult(squad: number, gate: Gate): number {
 }
 
 export function applyGate(squad: number, gate: Gate): number {
-  return Math.max(0, Math.min(BALANCE.maxSquad, Math.round(rawResult(squad, gate))));
+  return Math.max(0, Math.min(WORLD.maxSquad, Math.round(rawResult(squad, gate))));
 }
 
 export const isGoodGate = (gate: Gate): boolean => gate.op === 'mul' || (gate.op === 'add' && gate.value > 0);

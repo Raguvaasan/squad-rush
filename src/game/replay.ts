@@ -1,12 +1,13 @@
-import { BALANCE } from './balance.js';
+import { WORLD } from './balance.js';
 import { createGame, score, step } from './sim.js';
+import type { RunSetup } from './types.js';
 
 /**
  * Steering is recorded once per tick as an integer number of 1/64ths of a world unit. The client steps its own
  * sim with the rounded value too, so the server's replay is fed bit-identical inputs.
  */
 const STEPS_PER_UNIT = 64;
-export const MAX_INPUT = BALANCE.roadHalfWidth * STEPS_PER_UNIT;
+export const MAX_INPUT = WORLD.roadHalfWidth * STEPS_PER_UNIT;
 /** 20 minutes. Difficulty grows exponentially, so even a perfect-gate bot only lasts 4-6. */
 export const MAX_RUN_TICKS = 20 * 60 * 60;
 
@@ -54,9 +55,9 @@ export type ReplayResult =
   | { ok: true; score: number; ticks: number; distance: number; kills: number }
   | { ok: false; reason: string };
 
-/** Rebuilds a run from its seed and inputs. Only a run whose inputs end exactly when the squad is lost counts. */
-export function replay(seed: number, inputs: RunInputs): ReplayResult {
-  const s = createGame(seed);
+/** Rebuilds a run from its seed, setup and inputs. Only a run whose inputs end exactly when the squad is lost counts. */
+export function replay(seed: number, setup: RunSetup, inputs: RunInputs): ReplayResult {
+  const s = createGame(seed, setup);
   for (let i = 0; i < inputs.length; i += 2) {
     const x = dequantize(inputs[i]!);
     for (let n = inputs[i + 1]!; n > 0; n--) {

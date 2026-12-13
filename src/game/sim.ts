@@ -1,9 +1,10 @@
-import { BALANCE } from './balance.js';
+import { WORLD } from './balance.js';
 import { generateChunk } from './chunks.js';
 import { squadRadius } from './formation.js';
 import { applyGate, gateLabel, isGoodGate } from './gates.js';
 import { createRng } from './rng.js';
-import type { Bullet, Enemy, GameEvent, GameState } from './types.js';
+import type { Bullet, Enemy, GameEvent, GameState, RunSetup } from './types.js';
+import { DEFAULT_SETUP, startDamage, startSquad } from './upgrades.js';
 
 /** Fixed simulation step. Rendering runs at any frame rate; the game itself always advances in 1/60 s ticks. */
 export const TICK = 1 / 60;
@@ -11,15 +12,17 @@ export const TICK = 1 / 60;
 const SPAWN_AHEAD = 150;
 const DESPAWN_BEHIND = 10;
 
-export function createGame(seed: number): GameState {
+export function createGame(seed: number, setup: RunSetup = DEFAULT_SETUP): GameState {
+  const squad = startSquad(setup);
   const s: GameState = {
     seed,
+    balance: setup.balance,
     tick: 0,
     z: 0,
     x: 0,
-    squad: BALANCE.startSquad,
-    peakSquad: BALANCE.startSquad,
-    damageMult: 1,
+    squad,
+    peakSquad: squad,
+    damageMult: startDamage(setup),
     kills: 0,
     killScore: 0,
     fireTimer: 0,
@@ -45,8 +48,8 @@ export function drainEvents(s: GameState): GameEvent[] {
 }
 
 /**
- * Advances the run by one tick. Deterministic: the only input is `targetX`, so (seed, targetX per tick)
- * replays the exact same run. Phase 2 uses that to verify leaderboard scores on the server.
+ * Advances the run by one tick. Deterministic: the only input is `targetX`, so (seed, setup, targetX per tick)
+ * replays the exact same run. The server uses that to verify leaderboard scores.
  */
 export function step(s: GameState, targetX: number): void {
   if (s.over) return;
@@ -54,7 +57,7 @@ export function step(s: GameState, targetX: number): void {
 
   steer(s, targetX);
   const prevZ = s.z;
-  s.z += BALANCE.forwardSpeed * TICK;
+  s.z += s.balance.forwardSpeed * TICK;
   spawnAhead(s);
 
   crossGates(s, prevZ);
@@ -67,15 +70,15 @@ export function step(s: GameState, targetX: number): void {
 }
 
 function steer(s: GameState, targetX: number): void {
-  const limit = BALANCE.roadHalfWidth - squadRadius(s.squad);
+  const limit = WORLD.roadHalfWidth - squadRadius(s.squad);
   const target = clamp(targetX, -limit, limit);
-  const maxMove = BALANCE.lateralSpeed * TICK;
+  const maxMove = s.balance.lateralSpeed * TICK;
   s.x += clamp(target - s.x, -maxMove, maxMove);
 }
 
 function spawnAhead(s: GameState): void {
-  while (s.nextChunk * BALANCE.chunkLength < s.z + SPAWN_AHEAD) {
-    const chunk = generateChunk(s.seed, s.nextChunk++);
+  while (s.nextChunk * WORLD.chunkLength < s.z + SPAWN_AHEAD) {
+    const chunk = generateChunk(s.seed, s.nextChunk++, s.balance);
     for (const e of chunk.enemies) {
       s.enemies.push({ ...e, id: s.nextId++, maxHp: e.hp, active: false, dead: false });
     }
@@ -103,12 +106,13 @@ function crossGates(s: GameState, prevZ: number): void {
 
 /** Every soldier shoots, but as at most 12 bullets per volley that share the squad's total damage. */
 function fire(s: GameState): void {
+  const { fireInterval, maxBulletsPerVolley, dpsPerSoldier } = s.balance;
   const radius = squadRadius(s.squad);
   s.fireTimer -= TICK;
   while (s.fireTimer <= 0) {
-    s.fireTimer += BALANCE.fireInterval;
-    const n = Math.min(s.squad, BALANCE.maxBulletsPerVolley);
-    const damage = (s.squad * BALANCE.dpsPerSoldier * BALANCE.fireInterval * s.damageMult) / n;
+    s.fireTimer += fireInterval;
+    const n = Math.min(s.squad, maxBulletsPerVolley);
+    const damage = (s.squad * dpsPerSoldier * fireInterval * s.damageMult) / n;
     for (let i = 0; i < n; i++) {
       s.bullets.push({
         x: s.x + (s.rng() * 2 - 1) * radius * 0.9,
@@ -122,12 +126,12 @@ function fire(s: GameState): void {
 }
 
 function moveBullets(s: GameState): void {
-  const stepLength = BALANCE.bulletSpeed * TICK;
+  const stepLength = s.balance.bulletSpeed * TICK;
   for (const b of s.bullets) {
     const prevZ = b.z;
     b.z += stepLength;
     b.travelled += stepLength;
-    if (b.travelled > BALANCE.bulletRange) {
+    if (b.travelled > s.balance.bulletRange) {
       b.dead = true;
       continue;
     }
@@ -157,7 +161,7 @@ function hitGate(s: GameState, b: Bullet, prevZ: number): boolean {
 function hitEnemy(s: GameState, b: Bullet, prevZ: number): void {
   for (const e of s.enemies) {
     if (e.dead) continue;
-    const r = BALANCE.enemies[e.kind].radius;
+    const r = s.balance.enemies[e.kind].radius;
     if (Math.abs(b.x - e.x) > r || prevZ > e.z + r || b.z < e.z - r) continue;
     b.dead = true;
     e.hp -= b.damage;
@@ -168,9 +172,9 @@ function hitEnemy(s: GameState, b: Bullet, prevZ: number): void {
 
 function kill(s: GameState, e: Enemy): void {
   e.dead = true;
-  s.killScore += BALANCE.enemies[e.kind].score;
+  s.killScore += s.balance.enemies[e.kind].score;
   if (e.kind === 'crate') {
-    s.damageMult += BALANCE.crateDamageStep;
+    s.damageMult += s.balance.crateDamageStep;
     s.events.push({ type: 'crate' });
   } else {
     s.kills++;
@@ -181,8 +185,8 @@ function moveEnemies(s: GameState): void {
   const radius = squadRadius(s.squad);
   for (const e of s.enemies) {
     if (e.dead) continue;
-    const spec = BALANCE.enemies[e.kind];
-    if (!e.active && e.z - s.z < BALANCE.activateDistance) {
+    const spec = s.balance.enemies[e.kind];
+    if (!e.active && e.z - s.z < s.balance.activateDistance) {
       e.active = true;
       if (e.kind === 'boss') s.events.push({ type: 'boss' });
     }
@@ -209,7 +213,7 @@ function collide(s: GameState, e: Enemy): void {
   e.dead = true;
   // Walking into an unbroken crate just wastes the bonus.
   if (e.kind === 'crate') return;
-  const lost = Math.ceil(e.hp / BALANCE.soldierHp);
+  const lost = Math.ceil(e.hp / s.balance.soldierHp);
   s.squad -= lost;
   s.events.push({ type: 'hit', lost });
   if (s.squad <= 0) {
@@ -218,7 +222,7 @@ function collide(s: GameState, e: Enemy): void {
     return;
   }
   s.kills++;
-  s.killScore += BALANCE.enemies[e.kind].score;
+  s.killScore += s.balance.enemies[e.kind].score;
 }
 
 function cleanup(s: GameState): void {

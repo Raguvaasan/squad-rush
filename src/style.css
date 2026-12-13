@@ -351,3 +351,60 @@ input:focus-visible {
 .board-list span:last-child {
   font-variant-numeric: tabular-nums;
 }
+
+.shop-coins {
+  color: var(--gold);
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.shop-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.shop-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.upgrade-name {
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.upgrade-level {
+  margin-left: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.upgrade-effect {
+  font-size: 15px;
+  opacity: 0.9;
+}
+
+button.buy {
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+/* aria-disabled rather than disabled, so a button that just became unaffordable keeps keyboard focus. */
+button[aria-disabled='true'],
+button[aria-disabled='true']:active {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+  box-shadow: 0 6px 0 var(--blue-dark);
+}

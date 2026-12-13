@@ -1,8 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { Db } from 'mongodb';
-import { BALANCE } from '../src/game/balance.js';
+import type { Db, Filter } from 'mongodb';
+import type { Balance } from '../src/game/balance.js';
 import { countTicks, replay, type ReplayResult, type RunInputs } from '../src/game/replay.js';
 import { TICK } from '../src/game/sim.js';
+import { coinsFor, isUpgradeId, upgradeCost, upgradeLevels } from '../src/game/upgrades.js';
 import {
   NAME_RULES,
   normalizeName,
@@ -12,6 +13,7 @@ import {
   type RunReward,
   type RunSubmission,
   type RunTicket,
+  type UpgradeRequest,
 } from '../src/net/protocol.js';
 import type { Player } from './auth.js';
 import { runs, users, type RunDoc, type UserDoc } from './db.js';
@@ -51,6 +53,7 @@ async function toProfile(db: Db, user: UserDoc, player: Player): Promise<Profile
     best: user.best,
     rank: user.best > 0 ? await rankOf(db, user.best) : null,
     anonymous: player.anonymous,
+    upgrades: upgradeLevels(user.upgrades),
   };
 }
 
@@ -66,12 +69,35 @@ export async function rename(db: Db, player: Player, body: unknown): Promise<Pro
   return toProfile(db, user!, player);
 }
 
-export async function startRun(db: Db, player: Player): Promise<RunTicket> {
-  await loadUser(db, player.uid);
+/** Buys the next level of an upgrade at the price the player was shown. */
+export async function buyUpgrade(db: Db, player: Player, balance: Balance, body: unknown): Promise<Profile> {
+  const { upgrade, cost } = (body ?? {}) as Partial<UpgradeRequest>;
+  if (!isUpgradeId(upgrade) || typeof cost !== 'number') throw new HttpError(400, 'Malformed purchase');
+
+  const user = await loadUser(db, player.uid);
+  const level = upgradeLevels(user.upgrades)[upgrade];
+  const price = upgradeCost(balance, upgrade, level);
+  if (price === null) throw new HttpError(409, 'Already at the top level');
+  if (price !== cost) throw new HttpError(409, 'Prices have changed. Have another look.');
+  if (user.coins < price) throw new HttpError(409, 'Not enough coins');
+
+  // Matches only if nothing changed since the read, so two quick taps can't buy the same level twice.
+  const key = `upgrades.${upgrade}`;
+  const filter = { _id: player.uid, coins: { $gte: price }, [key]: level === 0 ? { $in: [0, null] } : level };
+  const updated = await users(db).findOneAndUpdate(filter as Filter<UserDoc>, { $inc: { coins: -price, [key]: 1 } }, {
+    returnDocument: 'after',
+  });
+  if (!updated) throw new HttpError(409, 'Your account changed in the meantime. Try again.');
+  return toProfile(db, updated, player);
+}
+
+export async function startRun(db: Db, player: Player, balance: Balance): Promise<RunTicket> {
+  const user = await loadUser(db, player.uid);
   const run: RunDoc = {
     _id: randomUUID(),
     uid: player.uid,
     seed: randomInt(2 ** 32),
+    setup: { balance, upgrades: upgradeLevels(user.upgrades) },
     startedAt: new Date(),
     finishedAt: null,
   };
@@ -86,7 +112,7 @@ export async function startRun(db: Db, player: Player): Promise<RunTicket> {
     .toArray();
   if (stale.length > 0) await runs(db).deleteMany({ _id: { $in: stale.map((r) => r._id) } });
 
-  return { runId: run._id, seed: run.seed };
+  return { runId: run._id, seed: run.seed, setup: run.setup };
 }
 
 export async function finishRun(db: Db, player: Player, body: unknown): Promise<RunReward> {
@@ -111,7 +137,7 @@ export async function finishRun(db: Db, player: Player, body: unknown): Promise<
   if (result.score !== claimed) console.warn(`Run ${runId}: replay scored ${result.score}, client saw ${claimed}`);
   await runs(db).updateOne({ _id: runId }, { $set: { score: result.score } });
 
-  const coinsEarned = Math.floor(result.score / BALANCE.pointsPerCoin);
+  const coinsEarned = coinsFor(result.score, run.setup);
   const now = new Date();
   // A pipeline update, so bestAt moves only when best does, judged against the stored best in the same atomic step.
   const user = await users(db).findOneAndUpdate(
@@ -139,7 +165,7 @@ function checkRun(run: RunDoc, inputs: RunInputs, ticks: number): ReplayResult {
   if (Date.now() - run.startedAt.getTime() < playedMs * 0.95 - 2000) {
     return { ok: false, reason: 'submitted sooner than it could have been played' };
   }
-  return replay(run.seed, inputs);
+  return replay(run.seed, run.setup, inputs);
 }
 
 export async function getLeaderboard(db: Db, player: Player): Promise<Leaderboard> {

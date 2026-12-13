@@ -1,4 +1,6 @@
 import { MongoClient, type Collection, type Db } from 'mongodb';
+import type { RunSetup } from '../src/game/types.js';
+import type { UpgradeLevels } from '../src/game/upgrades.js';
 
 export interface UserDoc {
   /** The Firebase uid. */
@@ -9,6 +11,8 @@ export interface UserDoc {
   /** When `best` was set; earlier wins a tie on the leaderboard. */
   bestAt: Date | null;
   runs: number;
+  /** Missing for players who haven't bought anything yet; upgradeLevels() reads it as all zeros. */
+  upgrades?: Partial<UpgradeLevels>;
   createdAt: Date;
 }
 
@@ -16,6 +20,8 @@ export interface RunDoc {
   _id: string;
   uid: string;
   seed: number;
+  /** The balance and upgrades handed out with the ticket; the replay uses exactly these. */
+  setup: RunSetup;
   startedAt: Date;
   /** Set when the run is submitted, before it's checked, so each ticket pays out at most once. */
   finishedAt: Date | null;

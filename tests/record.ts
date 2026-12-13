@@ -1,6 +1,8 @@
 import { applyGate } from '../src/game/gates';
 import { InputRecorder, MAX_RUN_TICKS, type RunInputs } from '../src/game/replay';
 import { createGame, score, step } from '../src/game/sim';
+import type { RunSetup } from '../src/game/types';
+import { DEFAULT_SETUP } from '../src/game/upgrades';
 
 export interface RecordedRun {
   inputs: RunInputs;
@@ -9,8 +11,8 @@ export interface RecordedRun {
 }
 
 /** Plays and records a short run, the way main.ts does: the sim steps with whatever the recorder hands back. */
-export function recordRun(seed: number): RecordedRun {
-  const s = createGame(seed);
+export function recordRun(seed: number, setup: RunSetup = DEFAULT_SETUP): RecordedRun {
+  const s = createGame(seed, setup);
   const recorder = new InputRecorder();
   while (!s.over && s.tick < MAX_RUN_TICKS) {
     const next = s.gateRows.find((r) => !r.taken && r.z > s.z);

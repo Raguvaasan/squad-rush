@@ -1,10 +1,10 @@
-import { BALANCE } from './balance.js';
+import { WORLD } from './balance.js';
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 /** Radius of the squad blob. Also its hit radius, so it must stay deterministic (sqrt is exact in every engine). */
 export function squadRadius(squad: number): number {
-  return Math.min(Math.sqrt(Math.max(squad, 1)) * BALANCE.soldierSpacing, BALANCE.maxSquadRadius);
+  return Math.min(Math.sqrt(Math.max(squad, 1)) * WORLD.soldierSpacing, WORLD.maxSquadRadius);
 }
 
 /** Offset of soldier i of n in a sunflower pattern: dense in the middle, like the crowds in Last War's ads. */

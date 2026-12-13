@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALANCE } from '../game/balance';
+import { WORLD } from '../game/balance';
 import { soldierOffset, squadRadius } from '../game/formation';
 import { gateLabel, isGoodGate } from '../game/gates';
 import type { Enemy, GameState, Gate, GateRow } from '../game/types';
@@ -46,7 +46,7 @@ export class GameRenderer {
   private readonly bullets: THREE.InstancedMesh;
   private readonly dashes: THREE.InstancedMesh;
   private readonly gates = new Map<number, GateView>();
-  private readonly gateGeometry = new THREE.PlaneGeometry(BALANCE.roadHalfWidth - 0.15, 2.2);
+  private readonly gateGeometry = new THREE.PlaneGeometry(WORLD.roadHalfWidth - 0.15, 2.2);
   private camDistance = 12;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -62,7 +62,7 @@ export class GameRenderer {
 
     this.buildRoad();
     this.dashes = instanced(new THREE.BoxGeometry(0.12, 0.02, 1.6), '#f4f1e8', DASH_COUNT);
-    this.soldiers = instanced(footed(new THREE.CapsuleGeometry(0.13, 0.3, 4, 8)), '#2f7bff', BALANCE.maxRenderedSoldiers);
+    this.soldiers = instanced(footed(new THREE.CapsuleGeometry(0.13, 0.3, 4, 8)), '#2f7bff', WORLD.maxRenderedSoldiers);
     this.enemies = {
       grunt: instanced(footed(new THREE.BoxGeometry(0.55, 0.95, 0.55)), '#5fae4f', MAX_PER_KIND),
       brute: instanced(footed(new THREE.BoxGeometry(1.1, 1.6, 1.1)), '#8e3b2e', MAX_PER_KIND),
@@ -82,7 +82,7 @@ export class GameRenderer {
     this.camera.aspect = width / height;
     // On narrow (portrait) screens, pull the camera back until the whole road fits.
     const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    this.camDistance = Math.max(12, (BALANCE.roadHalfWidth + 0.8) / (tanHalfFov * this.camera.aspect));
+    this.camDistance = Math.max(12, (WORLD.roadHalfWidth + 0.8) / (tanHalfFov * this.camera.aspect));
     this.camera.updateProjectionMatrix();
   }
 
@@ -125,7 +125,7 @@ export class GameRenderer {
 
   private buildRoad(): void {
     const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(BALANCE.roadHalfWidth * 2 + 0.4, ROAD_LENGTH),
+      new THREE.PlaneGeometry(WORLD.roadHalfWidth * 2 + 0.4, ROAD_LENGTH),
       new THREE.MeshLambertMaterial({ color: '#5b6270' }),
     );
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, ROAD_LENGTH), new THREE.MeshLambertMaterial({ color: '#e2c48d' }));
@@ -139,14 +139,14 @@ export class GameRenderer {
     const curbMaterial = new THREE.MeshLambertMaterial({ color: '#efe9da' });
     for (const side of [-1, 1]) {
       const curb = new THREE.Mesh(curbGeometry, curbMaterial);
-      curb.position.set(side * (BALANCE.roadHalfWidth + 0.2), 0.12, road.position.z);
+      curb.position.set(side * (WORLD.roadHalfWidth + 0.2), 0.12, road.position.z);
       this.world.add(curb);
     }
     this.world.add(road, ground);
   }
 
   private syncSoldiers(s: GameState, time: number): void {
-    const shown = Math.min(s.squad, BALANCE.maxRenderedSoldiers);
+    const shown = Math.min(s.squad, WORLD.maxRenderedSoldiers);
     const radius = squadRadius(s.squad);
     for (let i = 0; i < shown; i++) {
       soldierOffset(i, shown, radius, this.offset);
@@ -219,7 +219,7 @@ export class GameRenderer {
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide });
       const panel = new THREE.Mesh(this.gateGeometry, material);
-      panel.position.set((dir * BALANCE.roadHalfWidth) / 2, 1.3, 0);
+      panel.position.set((dir * WORLD.roadHalfWidth) / 2, 1.3, 0);
       group.add(panel);
       return { ctx, texture, material };
     }) as [GateSideView, GateSideView];

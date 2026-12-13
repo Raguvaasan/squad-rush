@@ -1,6 +1,6 @@
 import type { Online } from '../net/online';
 import { NAME_RULES, normalizeName, type Leaderboard, type Profile, type RunReward } from '../net/protocol';
-import { byId } from './dom';
+import { byId, messageOf } from './dom';
 
 export type RewardState =
   | { status: 'unranked' }
@@ -152,5 +152,3 @@ function cell(text: string): HTMLSpanElement {
   span.textContent = text;
   return span;
 }
-
-const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));

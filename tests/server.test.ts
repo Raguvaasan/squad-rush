@@ -4,12 +4,13 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyG
 import type { Db } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { BALANCE } from '../src/game/balance';
+import { DEFAULT_BALANCE, type Balance } from '../src/game/balance';
 import { TICK } from '../src/game/sim';
+import { coinsFor, NO_UPGRADES, upgradeCost } from '../src/game/upgrades';
 import { requirePlayer, verifyIdToken, type Player } from '../server/auth';
 import { closeDb, getDb, runs, users } from '../server/db';
 import { HttpError } from '../server/http';
-import { finishRun, getLeaderboard, getProfile, MAX_OPEN_RUNS, rename, startRun } from '../server/players';
+import { buyUpgrade, finishRun, getLeaderboard, getProfile, MAX_OPEN_RUNS, rename, startRun } from '../server/players';
 import { recordRun } from './record';
 
 const alice: Player = { uid: 'alice', anonymous: true };
@@ -41,13 +42,18 @@ describe('players', () => {
   const backdate = (runId: string, ticks: number) =>
     runs(db).updateOne({ _id: runId }, { $set: { startedAt: new Date(Date.now() - ticks * TICK * 1000) } });
 
-  /** Starts a run, plays it and, unless told not to, waits out its length. */
-  async function playRun(player: Player, { wait = true } = {}) {
-    const ticket = await startRun(db, player);
-    const run = recordRun(ticket.seed);
+  /** Starts a run, plays it with the ticket's setup, as the client does, and unless told not to waits out its length. */
+  async function playRun(player: Player, { wait = true, balance = DEFAULT_BALANCE as Balance } = {}) {
+    const ticket = await startRun(db, player, balance);
+    const run = recordRun(ticket.seed, ticket.setup);
     if (wait) await backdate(ticket.runId, run.ticks);
-    return { submission: { runId: ticket.runId, inputs: run.inputs, score: run.score }, run };
+    return { submission: { runId: ticket.runId, inputs: run.inputs, score: run.score }, run, ticket };
   }
+
+  const giveCoins = (uid: string, coins: number) => users(db).updateOne({ _id: uid }, { $set: { coins } });
+
+  const buy = (player: Player, upgrade: string, cost: unknown) =>
+    buyUpgrade(db, player, DEFAULT_BALANCE, { upgrade, cost });
 
   it('creates a player on their first request', async () => {
     expect(await getProfile(db, alice)).toEqual({
@@ -56,12 +62,13 @@ describe('players', () => {
       best: 0,
       rank: null,
       anonymous: true,
+      upgrades: NO_UPGRADES,
     });
   });
 
   it('pays out a verified run exactly once', async () => {
     const { submission, run } = await playRun(alice);
-    const coins = Math.floor(run.score / BALANCE.pointsPerCoin);
+    const coins = Math.floor(run.score / DEFAULT_BALANCE.pointsPerCoin);
 
     const reward = await finishRun(db, alice, submission);
     expect(reward).toEqual({
@@ -95,8 +102,8 @@ describe('players', () => {
   });
 
   it(`keeps only the newest ${MAX_OPEN_RUNS} open tickets`, async () => {
-    const first = await startRun(db, alice);
-    for (let i = 0; i < MAX_OPEN_RUNS; i++) await startRun(db, alice);
+    const first = await startRun(db, alice, DEFAULT_BALANCE);
+    for (let i = 0; i < MAX_OPEN_RUNS; i++) await startRun(db, alice, DEFAULT_BALANCE);
     expect(await runs(db).countDocuments({ uid: 'alice', finishedAt: null })).toBe(MAX_OPEN_RUNS);
     expect(await runs(db).findOne({ _id: first.runId })).toBeNull();
   });
@@ -119,9 +126,67 @@ describe('players', () => {
     expect(await users(db).findOne({ _id: 'alice' })).toMatchObject({
       best: 1e9,
       bestAt,
-      coins: Math.floor(run.score / BALANCE.pointsPerCoin),
+      coins: Math.floor(run.score / DEFAULT_BALANCE.pointsPerCoin),
       runs: 1,
     });
+  });
+
+  it('sells the next upgrade level at the price shown', async () => {
+    await getProfile(db, alice);
+    await giveCoins('alice', 1000);
+    const first = upgradeCost(DEFAULT_BALANCE, 'recruits', 0)!;
+    const second = upgradeCost(DEFAULT_BALANCE, 'recruits', 1)!;
+    expect(await buy(alice, 'recruits', first)).toMatchObject({ coins: 1000 - first, upgrades: { recruits: 1 } });
+    expect(await buy(alice, 'recruits', second)).toMatchObject({ coins: 1000 - first - second, upgrades: { recruits: 2 } });
+  });
+
+  it.each([
+    ['an unknown upgrade', 'nukes', 10, 400],
+    ['no price', 'recruits', undefined, 400],
+    ['a stale price', 'recruits', 1, 409],
+    ['more than the player has', 'bounty', DEFAULT_BALANCE.upgrades.bounty.baseCost, 409],
+  ])('refuses to sell %s', async (_, upgrade, cost, status) => {
+    await getProfile(db, alice);
+    await giveCoins('alice', 10);
+    await expect(buy(alice, upgrade, cost)).rejects.toEqual(httpStatus(status));
+    expect(await getProfile(db, alice)).toMatchObject({ coins: 10, upgrades: NO_UPGRADES });
+  });
+
+  it('stops selling at the top level', async () => {
+    await getProfile(db, alice);
+    const { maxLevel } = DEFAULT_BALANCE.upgrades.firepower;
+    await users(db).updateOne({ _id: 'alice' }, { $set: { coins: 1e9, 'upgrades.firepower': maxLevel } });
+    await expect(buy(alice, 'firepower', 0)).rejects.toEqual(httpStatus(409));
+  });
+
+  it('sells one level once, even to two taps at the same moment', async () => {
+    await getProfile(db, alice);
+    await giveCoins('alice', 1000);
+    const cost = upgradeCost(DEFAULT_BALANCE, 'recruits', 0)!;
+    const results = await Promise.allSettled([buy(alice, 'recruits', cost), buy(alice, 'recruits', cost)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await getProfile(db, alice)).toMatchObject({ coins: 1000 - cost, upgrades: { recruits: 1 } });
+  });
+
+  it('replays a run with the upgrades on its ticket, even if more are bought mid-run', async () => {
+    await getProfile(db, alice);
+    await giveCoins('alice', 1000);
+    await buy(alice, 'recruits', upgradeCost(DEFAULT_BALANCE, 'recruits', 0));
+    await buy(alice, 'bounty', upgradeCost(DEFAULT_BALANCE, 'bounty', 0));
+    const { submission, run, ticket } = await playRun(alice);
+    expect(ticket.setup.upgrades).toEqual({ ...NO_UPGRADES, recruits: 1, bounty: 1 });
+
+    await buy(alice, 'recruits', upgradeCost(DEFAULT_BALANCE, 'recruits', 1));
+    const reward = await finishRun(db, alice, submission);
+    expect(reward).toMatchObject({ score: run.score, coinsEarned: coinsFor(run.score, ticket.setup) });
+  });
+
+  it('replays a run with the balance on its ticket, not the defaults', async () => {
+    const balance = { ...DEFAULT_BALANCE, startSquad: 30, forwardSpeed: 12, pointsPerCoin: 10 };
+    const { submission, run, ticket } = await playRun(alice, { balance });
+    expect(ticket.setup.balance).toEqual(balance);
+    const reward = await finishRun(db, alice, submission);
+    expect(reward).toMatchObject({ score: run.score, coinsEarned: Math.floor(run.score / 10) });
   });
 
   it('validates and tidies names', async () => {

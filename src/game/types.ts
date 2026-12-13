@@ -1,4 +1,6 @@
+import type { Balance } from './balance.js';
 import type { Rng } from './rng.js';
+import type { UpgradeLevels } from './upgrades.js';
 
 export type EnemyKind = 'grunt' | 'brute' | 'boss' | 'crate';
 
@@ -53,8 +55,15 @@ export type GameEvent =
   | { type: 'boss' }
   | { type: 'hit'; lost: number };
 
+/** Everything a run is built from besides its seed. Ranked runs get it from the server with their ticket. */
+export interface RunSetup {
+  balance: Balance;
+  upgrades: UpgradeLevels;
+}
+
 export interface GameState {
   seed: number;
+  balance: Balance;
   tick: number;
   /** Distance travelled; also the squad's position along the road. */
   z: number;

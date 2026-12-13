@@ -1,15 +1,25 @@
-/** Every tuning number lives here. Phase 3 moves these to Firebase Remote Config. */
-export const BALANCE = {
+/**
+ * The world's shape. The renderer, the steering input and the replay encoding are built around these, so they
+ * never change at runtime.
+ */
+export const WORLD = {
   roadHalfWidth: 4,
   chunkLength: 60,
-  forwardSpeed: 9,
-  lateralSpeed: 16,
-
-  startSquad: 10,
   maxSquad: 9999,
   maxRenderedSoldiers: 300,
   soldierSpacing: 0.28,
   maxSquadRadius: 2.6,
+} as const;
+
+/**
+ * Every tuning number, at its default. The server can override any of them from Firebase Remote Config
+ * (server/remote-config.ts) and hands the result to the client with each run ticket, so both sims agree.
+ */
+export const DEFAULT_BALANCE = {
+  forwardSpeed: 9,
+  lateralSpeed: 16,
+
+  startSquad: 10,
   /** Enemy HP one soldier absorbs on contact: a 25 HP enemy that reaches the squad kills 3 soldiers. */
   soldierHp: 10,
 
@@ -43,4 +53,19 @@ export const BALANCE = {
     maxShotGainBase: 3,
     maxShotGainPerChunk: 0.5,
   },
+
+  /** Bought with coins. Level n+1 costs baseCost × costGrowthⁿ; each level adds perLevel to the effect. */
+  upgrades: {
+    /** Extra soldiers at the start of a run. */
+    recruits: { maxLevel: 10, baseCost: 30, costGrowth: 1.5, perLevel: 3 },
+    /** Extra damage, as a fraction of the base: 0.1 is +10%. */
+    firepower: { maxLevel: 10, baseCost: 40, costGrowth: 1.5, perLevel: 0.1 },
+    /** Extra coins per run, as a fraction of the base. */
+    bounty: { maxLevel: 10, baseCost: 50, costGrowth: 1.5, perLevel: 0.1 },
+  },
 } as const;
+
+type Tunable<T> = { readonly [K in keyof T]: T[K] extends number ? number : Tunable<T[K]> };
+
+/** The shape of DEFAULT_BALANCE, with any numbers. */
+export type Balance = Tunable<typeof DEFAULT_BALANCE>;

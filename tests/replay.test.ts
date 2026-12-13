@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countTicks, InputRecorder, MAX_INPUT, MAX_RUN_TICKS, replay } from '../src/game/replay';
+import { DEFAULT_SETUP, NO_UPGRADES } from '../src/game/upgrades';
 import { recordRun } from './record';
 
 describe('InputRecorder', () => {
@@ -29,24 +30,31 @@ describe('replay', () => {
 
   it('reproduces a recorded run exactly, after a JSON round trip', () => {
     expect(run.ticks).toBeGreaterThan(60);
-    expect(replay(5, JSON.parse(JSON.stringify(run.inputs)))).toMatchObject({ ok: true, score: run.score, ticks: run.ticks });
+    expect(replay(5, DEFAULT_SETUP, JSON.parse(JSON.stringify(run.inputs)))).toMatchObject({ ok: true, score: run.score, ticks: run.ticks });
   });
 
   it("doesn't reproduce on another seed", () => {
-    expect(replay(6, run.inputs).ok).toBe(false);
+    expect(replay(6, DEFAULT_SETUP, run.inputs).ok).toBe(false);
+  });
+
+  it('only reproduces with the setup it was played with', () => {
+    const upgraded = { ...DEFAULT_SETUP, upgrades: { ...NO_UPGRADES, recruits: 4 } };
+    const strong = recordRun(5, upgraded);
+    expect(replay(5, upgraded, strong.inputs)).toMatchObject({ ok: true, score: strong.score });
+    expect(replay(5, DEFAULT_SETUP, strong.inputs).ok).toBe(false);
   });
 
   it('rejects inputs that stop before the squad is lost', () => {
     const short = [...run.inputs];
     short[short.length - 1]! -= 1;
     if (short.at(-1) === 0) short.splice(-2);
-    expect(replay(5, short)).toEqual({ ok: false, reason: 'the run did not end' });
+    expect(replay(5, DEFAULT_SETUP, short)).toEqual({ ok: false, reason: 'the run did not end' });
   });
 
   it('rejects inputs that carry on after the squad is lost', () => {
     const long = [...run.inputs];
     long[long.length - 1]! += 1;
-    expect(replay(5, long)).toEqual({ ok: false, reason: 'inputs continue after the squad was lost' });
+    expect(replay(5, DEFAULT_SETUP, long)).toEqual({ ok: false, reason: 'inputs continue after the squad was lost' });
   });
 });
 

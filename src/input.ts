@@ -1,4 +1,4 @@
-import { BALANCE } from './game/balance';
+import { WORLD } from './game/balance';
 
 const KEY_SPEED = 12;
 const LEFT_KEYS = new Set(['ArrowLeft', 'a', 'A']);
@@ -49,6 +49,6 @@ export class SteerInput {
 }
 
 /** A swipe across ~70% of a phone-width screen crosses the whole road. */
-const worldPerPixel = (): number => (BALANCE.roadHalfWidth * 2) / (Math.min(window.innerWidth, 640) * 0.7);
+const worldPerPixel = (): number => (WORLD.roadHalfWidth * 2) / (Math.min(window.innerWidth, 640) * 0.7);
 
-const clampToRoad = (x: number): number => Math.max(-BALANCE.roadHalfWidth, Math.min(BALANCE.roadHalfWidth, x));
+const clampToRoad = (x: number): number => Math.max(-WORLD.roadHalfWidth, Math.min(WORLD.roadHalfWidth, x));

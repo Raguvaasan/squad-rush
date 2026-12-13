@@ -7,27 +7,41 @@ import {
   signInWithCredential,
   type Auth,
 } from '@firebase/auth';
+import type { Balance } from '../game/balance';
 import type { RunInputs } from '../game/replay';
+import type { RunSetup } from '../game/types';
+import type { UpgradeId } from '../game/upgrades';
 import type { FirebaseConfig } from './config';
-import type { Leaderboard, Profile, RunReward, RunSubmission, RunTicket } from './protocol';
+import type { GameConfig, Leaderboard, Profile, RunReward, RunSubmission, RunTicket, UpgradeRequest } from './protocol';
 
-/** Accounts, coins and the leaderboard. Loaded only when Firebase is configured, so the offline game stays small. */
+/** Accounts, coins, upgrades and the leaderboard. Loaded only when Firebase is configured, so the offline game stays small. */
 export class Online {
   private nextTicket: Promise<RunTicket | null>;
 
   private constructor(
     private readonly auth: Auth,
     public profile: Profile,
+    /** The server's latest balance: shop prices, and how an unranked run plays. */
+    public balance: Balance,
   ) {
     this.nextTicket = this.requestTicket();
   }
 
-  /** Signs in (anonymously the first time) and loads the player's profile. */
+  /** Signs in (anonymously the first time) and loads the player's profile and the current balance. */
   static async connect(config: FirebaseConfig): Promise<Online> {
     const auth = getAuth(initializeApp(config));
     await auth.authStateReady();
     if (!auth.currentUser) await signInAnonymously(auth);
-    return new Online(auth, await call<Profile>(auth, 'GET', '/api/me'));
+    const [profile, { balance }] = await Promise.all([
+      call<Profile>(auth, 'GET', '/api/me'),
+      call<GameConfig>(auth, 'GET', '/api/config'),
+    ]);
+    return new Online(auth, profile, balance);
+  }
+
+  /** What a run starts with when there's no ticket for it. */
+  setup(): RunSetup {
+    return { balance: this.balance, upgrades: this.profile.upgrades };
   }
 
   /**
@@ -59,6 +73,30 @@ export class Online {
     return this.profile;
   }
 
+  /** Buys the next level of an upgrade at the price shown, `cost`. */
+  async buy(upgrade: UpgradeId, cost: number): Promise<Profile> {
+    const request: UpgradeRequest = { upgrade, cost };
+    try {
+      this.profile = await call<Profile>(this.auth, 'POST', '/api/upgrades', request);
+    } catch (err) {
+      // Usually the prices or the account changed elsewhere, so show the shop as the server now sees it.
+      await this.refresh().catch(() => {});
+      throw err;
+    }
+    // The prefetched ticket carries the old levels.
+    this.nextTicket = this.requestTicket();
+    return this.profile;
+  }
+
+  private async refresh(): Promise<void> {
+    const [profile, { balance }] = await Promise.all([
+      call<Profile>(this.auth, 'GET', '/api/me'),
+      call<GameConfig>(this.auth, 'GET', '/api/config'),
+    ]);
+    this.profile = profile;
+    this.balance = balance;
+  }
+
   /** Links this anonymous account to Google, keeping its progress. If that Google account already plays, switches to it. */
   async signInWithGoogle(): Promise<Profile> {
     const provider = new GoogleAuthProvider();
@@ -81,10 +119,16 @@ export class Online {
   }
 
   private requestTicket(): Promise<RunTicket | null> {
-    return call<RunTicket>(this.auth, 'POST', '/api/runs/start').catch((err: unknown) => {
-      console.warn('No run ticket; the next run will be unranked.', err);
-      return null;
-    });
+    return call<RunTicket>(this.auth, 'POST', '/api/runs/start').then(
+      (ticket) => {
+        this.balance = ticket.setup.balance;
+        return ticket;
+      },
+      (err: unknown) => {
+        console.warn('No run ticket; the next run will be unranked.', err);
+        return null;
+      },
+    );
   }
 }
 

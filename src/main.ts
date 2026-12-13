@@ -2,6 +2,7 @@ import './style.css';
 import { InputRecorder, type RunInputs } from './game/replay';
 import { createGame, drainEvents, score, step, TICK } from './game/sim';
 import type { GameState } from './game/types';
+import { DEFAULT_SETUP } from './game/upgrades';
 import { SteerInput } from './input';
 import { firebaseConfig } from './net/config';
 import type { Online } from './net/online';
@@ -9,6 +10,7 @@ import type { RunTicket } from './net/protocol';
 import { GameRenderer } from './render/scene';
 import { AccountUi } from './ui/account';
 import { Hud } from './ui/hud';
+import { ShopUi } from './ui/shop';
 
 const BEST_KEY = 'squad-rush.best';
 /** How long PLAY waits for a server seed before starting an unranked run. Usually the prefetched one is ready. */
@@ -20,7 +22,12 @@ if (!canvas) throw new Error('Missing #game canvas');
 const view = new GameRenderer(canvas);
 const input = new SteerInput(canvas);
 const hud = new Hud();
-const account = new AccountUi(() => hud.setBest(bestScore()));
+const account = new AccountUi(() => {
+  hud.setBest(bestScore());
+  // Until the first run, the idle squad behind the menu shows the recruits the player owns.
+  if (online && runNumber === 0 && !starting) game = createGame(1, online.setup());
+});
+const shop = new ShopUi((profile) => account.setProfile(profile));
 const recorder = new InputRecorder();
 
 // An idle squad stands behind the menu until the first run starts.
@@ -43,7 +50,8 @@ async function startRun(): Promise<void> {
   starting = true;
   ticket = online ? await online.takeTicket(TICKET_WAIT_MS) : null;
   starting = false;
-  game = createGame(ticket?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!);
+  const seed = ticket?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
+  game = createGame(seed, ticket?.setup ?? online?.setup() ?? DEFAULT_SETUP);
   recorder.reset();
   runNumber++;
   input.reset();
@@ -129,6 +137,7 @@ if (config) {
     .then(({ Online }) => Online.connect(config))
     .then((connected) => {
       online = connected;
+      shop.attach(connected);
       account.attach(connected);
     })
     .catch((err: unknown) => console.warn('Playing offline: could not reach the game server.', err));
